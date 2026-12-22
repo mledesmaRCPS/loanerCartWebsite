@@ -1,3 +1,5 @@
+const googleapis = require('googleapis');
+const {JWT} = require('google-auth-library');
 const fs = require('fs');
 const express = require('express');
 const service = express();
@@ -5,6 +7,14 @@ const mysql = require('mysql');
 const { request } = require('https');
 const credentials = JSON.parse(fs.readFileSync('credentials.json', 'utf8'));
 const connection = mysql.createConnection(credentials);
+const google = googleapis.google || googleapis;
+const auth = new JWT({
+  email: process.env.GOOGLE_CLIENT_EMAIL,
+  key: process.env.GOOGLE_PRIVATE_KEY ? process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n') : undefined,
+  scopes: ['https://www.googleapis.com/auth/admin.directory.device.chromeos'],
+  subject: 'block.loaners@rcps.net',
+});
+const admin = google.admin({version: 'directory_v1', auth});
 
 connection.connect(error => {
   if (error) {
@@ -17,7 +27,7 @@ service.use((request, response, next) => {
     response.set('Access-Control-Allow-Origin', '*');
     next();
 });
-service.options('*', (request, response) => {
+service.options('/{*splat}', (request, response) => {
     response.set('Access-Control-Allow-Headers', 'Content-Type');
     response.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE');
     response.sendStatus(200);
@@ -765,6 +775,82 @@ service.delete('/blockLoanerDelete/:loanerNumber', (request, response) => {
       });
     }
   })
+});
+
+// THIS IS WHERE BLOCK LOANERS ARE LOCKED AND UNLOCKED, TESTING THIS OUT BEFORE DEPLOYING IT ON THE WEBSITE
+
+// LOCK SPECIFIC BLOCK LOANER
+service.post('/lockBlockLoaner', (request, response) => {
+  const {assetID} = request.body;
+  admin.chromeosdevices
+    .list({customerId: 'my_customer', query: `asset_id:${assetID}`})
+    .then((listResponse) => {
+      const exDevice = (listResponse.data.chromeosdevices || []).filter(
+        (device) => device.annotatedAssetId?.toLowerCase() === assetID.trim().toLowerCase()
+      );
+
+      // check to see if only 1 device was found
+      if (exDevice.length !== 1) {
+        response.status(404).json({
+          error: exDevice.length === 0 ? 'Device Not Found' : 'Multiple Devices With Same Asset ID Found',
+        });
+        return;
+      }
+      // lock the device
+      return admin.customer.devices.chromeos.batchChangeStatus({
+        customerId: 'my_customer',
+        requestBody: {
+          deviceIds: [exDevice[0].deviceId],
+          changeChromeOsDeviceStatusAction: 'CHANGE_CHROME_OS_DEVICE_STATUS_ACTION_DISABLE',
+        },
+      }).then(() => exDevice[0].serialNumber);
+    })
+    .then((serialNumber) => {
+      if (serialNumber) {
+        response.json({success: true, serialNumber});
+      }
+    })
+    .catch ((error) => {
+      if (!response.headersSent) {
+        response.status(500).json({error: error.message})
+      }
+    });
+});
+
+//UNLOCK SPECIFIC BLOCK LOANER
+service.post('/unlockBlockLoaner', (request, response) => {
+  const {assetID} = request.body;
+  admin.chromeosdevices
+    .list({customerId: 'my_customer', query: `asset_id:${assetID}`})
+    .then((listResponse) => {
+      const exDevice = (listResponse.data.chromeosdevices || []).filter(
+        (device) => device.annotatedAssetId?.toLowerCase() === assetID.trim().toLowerCase()
+      );
+
+      if (exDevice.length !== 1) {
+        response.status(404).json({
+          error: exDevice.length === 0 ? 'Device Not Found' : 'Multiple Devices With Same Asset ID Found',
+        });
+        return;
+      }
+      return admin.customer.devices.chromeos.batchChangeStatus({
+        customerId: 'my_customer',
+        requestBody: {
+          deviceIds: [exDevice[0].deviceId],
+          changeChromeOsDeviceStatusAction: 'CHANGE_CHROME_OS_DEVICE_STATUS_ACTION_REENABLE',
+        },
+      }).then(() => exDevice[0].serialNumber);
+    })
+    .then((serialNumber) => {
+      if (serialNumber) {
+        response.json({success: true, serialNumber});
+      }
+    })
+    .catch ((error) => {
+      if (!response.headersSent) {
+        response.status(500).json({error: error.message})
+      }
+    });
 });
 
 
