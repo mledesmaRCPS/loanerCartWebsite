@@ -1,3 +1,4 @@
+require('dotnev').config();
 const googleapis = require('googleapis');
 const {JWT} = require('google-auth-library');
 const fs = require('fs');
