@@ -16,6 +16,8 @@ const auth = new JWT({
 });
 const admin = google.admin({version: 'directory_v1', auth});
 
+console.log('Has email:', Boolean(process.env.GOOGLE_CLIENT_EMAIL), 'Has key:', Boolean(process.env.GOOGLE_PRIVATE_KEY));
+
 connection.connect(error => {
   if (error) {
     console.error(error);
